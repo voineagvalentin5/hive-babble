@@ -59,3 +59,12 @@ Remaining limits: cloud account access and real game/browser/PDF interaction are
 ## Multi-monitor placement fix (2026-10-30, Gimi)
 
 Saved position is checked against each monitor's working area (not the virtual-screen box), so a window saved in a gap between monitors or off-screen is moved onto the nearest monitor. Tested with a saved position of 9000,9000: restored on-screen at 836,516. Live checks 20/20 and interaction checks 7/7 pass again (artifacts/recheck2, artifacts/interactions2). Mixed-DPI with two real monitors is still unverified (only one monitor attached).
+
+
+## Smart Overlay 1.1 — adaptive capture review
+
+This change preserves SHA-256 exact pixel comparison (plus geometry) and never skips a sampled frame based on a global percentage threshold. The timer backs off only on identical frames, with a configurable fixed-rate fallback; a change resets the cadence. At the default 750 ms interval it moves to 1,125 ms after three identical captures then 1,200 ms after six. Smaller text changes still invalidate the hash. A scene change that occurs and disappears between captures is not guaranteed to be seen, and the maximum idle interval is a responsiveness tradeoff, not a measured translation latency.
+
+Platform-neutral policy tests in `tests/AdaptiveCapture.Tests` exercise exact matches, a one-byte change, forced refresh, geometry, settings invalidation, active/idle timing, opt-out and interval clamps. The simulated 60-second capture schedule is not a CPU measurement. Normal Windows interaction diagnostics now also compare fixed versus adaptive sampling over two six-second static windows (capture count, extra OCR and process CPU milliseconds) and check pause stops the timer and resume restarts it. They use a synthetic translator, no API-key or cloud calls. Existing real capture/OCR and physical Windows workflow tests still need rerunning on a Windows host.
+
+Review result: .NET SDK 8.0.427 on Linux, Windows-targeted Release build succeeded (0 warnings, 0 errors). All 19 platform-neutral checks passed. A modeled 60-second static stream scheduled 81 fixed-rate captures versus 52 adaptive captures (36% fewer polls); this is not observed CPU reduction. Native Windows diagnostic execution, real game/browser/PDF use and mixed-DPI testing were not available in that environment.

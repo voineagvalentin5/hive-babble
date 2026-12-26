@@ -17,7 +17,7 @@ public partial class SettingsWindow : Window
         foreach (var tag in available.Split(',', StringSplitOptions.RemoveEmptyEntries)) OcrBox.Items.Add(tag);
         OcrBox.Text = s.OcrLanguage;
         OcrState.Text = "Installed OCR languages: " + (available.Length > 0 ? available : "none") + ". Add more under Windows Settings > Time & language > Language.";
-        LoopBox.Text = s.LoopIntervalMs.ToString();
+        LoopBox.Text = s.LoopIntervalMs.ToString(); AdaptiveBox.IsChecked = s.AdaptiveCaptureEnabled;
         KeyState.Text = s.ProtectedApiKey == null ? "No key saved." : "A key is saved. Leave blank to keep it.";
     }
     void Save_Click(object sender, RoutedEventArgs e)
@@ -28,6 +28,7 @@ public partial class SettingsWindow : Window
         _s.TargetLanguage = string.IsNullOrWhiteSpace(TargetBox.Text) ? "en" : TargetBox.Text.Trim();
         _s.OcrLanguage = OcrBox.Text.Trim();
         if (int.TryParse(LoopBox.Text.Trim(), out var ms)) _s.LoopIntervalMs = Math.Clamp(ms, 100, 10000);
+        _s.AdaptiveCaptureEnabled = AdaptiveBox.IsChecked == true;
         if (KeyBox.Password.Length > 0) _s.SetApiKey(KeyBox.Password);
         _s.Save(); DialogResult = true;
     }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
@@ -38,7 +37,7 @@ public partial class FrameWindow : Window
     };
 
     IntPtr _hwnd;
-    bool _locked, _paused, _syncing, _busy, _diagnostic, _closed, _settingsOpen;
+    bool _locked, _paused, _syncing, _busy, _diagnostic, _closed, _settingsOpen, _liveRequested;
     int _frameRevision;
     BarWindow? _bar;
     SidePanelWindow? _panel;
@@ -47,7 +46,7 @@ public partial class FrameWindow : Window
     readonly OverlayRenderer _overlay = new();
     readonly DispatcherTimer _loop = new(DispatcherPriority.Background);
     IOcrEngine? _ocr;
-    string _lastHash = "";
+    readonly AdaptiveCapture _capturePolicy = new();
     DateTime _retryAt = DateTime.MinValue;
     internal Func<AppSettings, ITranslator> CreateTranslator { get; set; } = TranslatorFactory.Create;
     internal bool IsProcessing => _busy;
@@ -82,6 +81,8 @@ public partial class FrameWindow : Window
         {
             var v = WindowState == WindowState.Minimized ? Visibility.Hidden : Visibility.Visible;
             if (_bar != null) _bar.Visibility = v;
+            ResetFrameHash();
+            RefreshLiveTimer(runImmediately: v == Visibility.Visible);
         };
         _loop.Tick += LoopTick;
         Closing += (_, _) => { _closed = true; Log.Write("Closing (" + CloseSource() + ")."); ResetFrameHash(); SavePlacement(); };
@@ -248,25 +249,57 @@ public partial class FrameWindow : Window
     {
         Native.GetWindowRect(_hwnd, out var r);
         var img = _capturer.CaptureRect(r.Left + CaptureInset, r.Top + CaptureInset, r.Right - r.Left - 2 * CaptureInset, r.Bottom - r.Top - 2 * CaptureInset);
-        return Convert.ToHexString(SHA256.HashData(img.Bgra));
+        return AdaptiveCapture.Fingerprint(img.Bgra);
     }
 
     // ---- M3 live loop ----
     public void StartLoop()
     {
-        _loop.Interval = TimeSpan.FromMilliseconds(Math.Clamp(Settings.LoopIntervalMs, 100, 10000));
-        _loop.Start();
-        LoopTick(null, EventArgs.Empty);
+        _liveRequested = true;
+        _capturePolicy.Configure(Settings.LoopIntervalMs, Settings.AdaptiveCaptureEnabled);
+        RefreshLiveTimer(runImmediately: true);
     }
-    public void StopLoop() { _loop.Stop(); _frameRevision++; if (_busy) _lastHash = ""; }
+
+    public void StopLoop()
+    {
+        _liveRequested = false;
+        _loop.Stop();
+        _frameRevision++;
+        if (_busy) _capturePolicy.Invalidate();
+        else _capturePolicy.ResetCadence();
+    }
+
+    bool LiveEligible => _liveRequested && !_paused && !_closed && !_settingsOpen &&
+                         IsVisible && WindowState != WindowState.Minimized;
+
+    void ApplyCaptureInterval()
+    {
+        var desired = TimeSpan.FromMilliseconds(_capturePolicy.IntervalMs);
+        if (_loop.Interval != desired) _loop.Interval = desired;
+    }
+
+    void RefreshLiveTimer(bool runImmediately = false)
+    {
+        if (!LiveEligible) { _loop.Stop(); return; }
+        ApplyCaptureInterval();
+        if (!_loop.IsEnabled) _loop.Start();
+        if (runImmediately) LoopTick(null, EventArgs.Empty);
+    }
+
     /// <summary>Forces the next tick to re-OCR even if the pixels did not change (settings, language or mode change).</summary>
     public void ResetOcr() { _ocr = null; ResetFrameHash(); }
     public string OcrTag => _ocr?.LanguageTag ?? "";
-    public void ResetFrameHash() { _frameRevision++; _lastHash = ""; _retryAt = DateTime.MinValue; }
+    public void ResetFrameHash()
+    {
+        _frameRevision++;
+        _capturePolicy.Invalidate();
+        ApplyCaptureInterval();
+        _retryAt = DateTime.MinValue;
+    }
 
     async void LoopTick(object? sender, EventArgs e)
     {
-        if (_busy || _paused || _closed || _settingsOpen || !IsVisible || WindowState == WindowState.Minimized) return;
+        if (!LiveEligible || _busy) return;
         await ProcessFrameAsync(force: false);
     }
 
@@ -281,20 +314,20 @@ public partial class FrameWindow : Window
     /// <summary>Capture, hash, OCR, translate (cached per line), render. Returns true if the frame was processed. Never throws.</summary>
     public async Task<bool> ProcessFrameAsync(bool force)
     {
-        if (_busy || _paused || _closed || _settingsOpen || !IsVisible || _hwnd == IntPtr.Zero) return false;
+        if (_busy || _paused || _closed || _settingsOpen || !IsVisible || WindowState == WindowState.Minimized || _hwnd == IntPtr.Zero) return false;
         if (!force && DateTime.UtcNow < _retryAt) return false;
         _busy = true;
         int revision = _frameRevision;
-        bool IsCurrent() => revision == _frameRevision && !_closed && !_paused && !_settingsOpen && IsVisible;
+        bool IsCurrent() => revision == _frameRevision && !_closed && !_paused && !_settingsOpen && IsVisible && WindowState != WindowState.Minimized;
         var sw = Stopwatch.StartNew();
         try
         {
             Native.GetWindowRect(_hwnd, out var r);
             var img = _capturer.CaptureRect(r.Left + CaptureInset, r.Top + CaptureInset, r.Right - r.Left - 2 * CaptureInset, r.Bottom - r.Top - 2 * CaptureInset);
-            string hash = Convert.ToHexString(SHA256.HashData(img.Bgra));
-            Stats.Captures++; Stats.LastHash = hash;
-            if (!force && hash == _lastHash) { Stats.Skipped++; return false; }
-            _lastHash = hash;
+            var check = _capturePolicy.Observe(img.Bgra, img.Width, img.Height, force);
+            Stats.Captures++; Stats.LastHash = check.Hash;
+            ApplyCaptureInterval();
+            if (!check.ShouldProcess) { Stats.Skipped++; return false; }
             CaptureTap?.Invoke(img);
 
             var ocr = _ocr ??= (string.IsNullOrWhiteSpace(Settings.OcrLanguage) || Settings.OcrLanguage.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase)) ? new AutoOcrEngine() : new WindowsOcrEngine(Settings.OcrLanguage);
@@ -340,7 +373,8 @@ public partial class FrameWindow : Window
     void Fail(string log, string message)
     {
         Stats.Errors++;
-        _lastHash = "";
+        _capturePolicy.Invalidate();
+        ApplyCaptureInterval();
         _retryAt = DateTime.UtcNow.AddSeconds(5); // moving backgrounds also respect provider cooldown
         Log.Write(log);
         _overlay.Clear(OverlayCanvas);
@@ -413,8 +447,9 @@ public partial class FrameWindow : Window
     {
         _settingsOpen = true;
         ResetFrameHash();
+        RefreshLiveTimer();
         try { if (new SettingsWindow(Settings) { Owner = owner }.ShowDialog() == true) ApplySettingsChanges(); }
-        finally { _settingsOpen = false; ResetFrameHash(); }
+        finally { _settingsOpen = false; ResetFrameHash(); RefreshLiveTimer(runImmediately: true); }
     }
 
     public void ApplySettingsChanges()
@@ -422,7 +457,8 @@ public partial class FrameWindow : Window
         _ocr = null; Cache.Clear(); ResetFrameHash(); _overlay.Clear(OverlayCanvas);
         _bar?.SetLanguageVisual(Settings.TargetLanguage);
         _bar?.SetModeVisual(Settings.Mode);
-        if (_loop.IsEnabled) _loop.Interval = TimeSpan.FromMilliseconds(Math.Clamp(Settings.LoopIntervalMs, 100, 10000));
+        _capturePolicy.Configure(Settings.LoopIntervalMs, Settings.AdaptiveCaptureEnabled);
+        ApplyCaptureInterval();
     }
 
     public void ToggleVisible()
@@ -472,7 +508,14 @@ public partial class FrameWindow : Window
         UpdateStatus();
     }
 
-    public void TogglePause() { _paused = !_paused; _bar?.SetPausedVisual(_paused); ResetFrameHash(); UpdateStatus(); }
+    public void TogglePause()
+    {
+        _paused = !_paused;
+        _bar?.SetPausedVisual(_paused);
+        ResetFrameHash();
+        UpdateStatus();
+        RefreshLiveTimer(runImmediately: !_paused);
+    }
     public void ShowStatus(string s) => StatusText.Text = s;
 
     void UpdateStatus() => StatusText.Text =
