@@ -70,7 +70,7 @@ public static class InteractionVerification
             if (frame.IsProcessing) throw new InvalidOperationException("Run this diagnostic before starting the live loop.");
             settings.Provider = TranslatorProvider.Libre;
             settings.SourceLanguage = "auto"; settings.TargetLanguage = "en";
-            settings.Mode = DisplayMode.Overlay; settings.LoopIntervalMs = 750;
+            settings.Mode = DisplayMode.Overlay; settings.LoopIntervalMs = 750; settings.AdaptiveCaptureEnabled = true;
             settings.OcrLanguage = WindowsOcrEngine.Available.Split(',').FirstOrDefault(t => t.StartsWith("en", StringComparison.OrdinalIgnoreCase)) ?? "auto";
             frame.CreateTranslator = _ => new ImmediateTranslator("BASELINE");
             frame.ApplySettingsChanges();
@@ -202,6 +202,62 @@ public static class InteractionVerification
                 return (errorsAfterFailure == beforeErrors + 1 && callsAfterFailure > 0 && pixelsChanged && !processed &&
                     failing.Calls == callsAfterFailure && frame.Stats.Errors == errorsAfterFailure,
                     $"Pixels changed={pixelsChanged}; processed during cooldown={processed}; provider calls={callsAfterFailure}->{failing.Calls}; errors={errorsAfterFailure}->{frame.Stats.Errors}.");
+            });
+            await Test("Adaptive capture reduces idle polling without extra OCR", async () =>
+            {
+                frame.CreateTranslator = _ => new ImmediateTranslator("IDLE");
+                using var currentProcess = Process.GetCurrentProcess();
+                async Task<(int Captures, int OcrRuns, double CpuMs)> Sample(bool adaptive)
+                {
+                    settings.AdaptiveCaptureEnabled = adaptive;
+                    frame.Cache.Clear(); frame.ApplySettingsChanges(); frame.StartLoop();
+                    try
+                    {
+                        // Give the static scene and cadence enough time to settle.
+                        await Task.Delay(6000);
+                        int captures = frame.Stats.Captures, processed = frame.Stats.Processed;
+                        currentProcess.Refresh();
+                        var cpu = currentProcess.TotalProcessorTime;
+                        await Task.Delay(6000);
+                        currentProcess.Refresh();
+                        return (frame.Stats.Captures - captures, frame.Stats.Processed - processed,
+                            (currentProcess.TotalProcessorTime - cpu).TotalMilliseconds);
+                    }
+                    finally { frame.StopLoop(); }
+                }
+                try
+                {
+                    var fixedRate = await Sample(false);
+                    var adaptive = await Sample(true);
+                    return (adaptive.Captures > 0 && adaptive.Captures < fixedRate.Captures &&
+                            fixedRate.OcrRuns == 0 && adaptive.OcrRuns == 0,
+                        $"Fixed={fixedRate.Captures} captures/{fixedRate.OcrRuns} OCR, {fixedRate.CpuMs:F0} process CPU ms; " +
+                        $"adaptive={adaptive.Captures} captures/{adaptive.OcrRuns} OCR, {adaptive.CpuMs:F0} process CPU ms. Each 6-second window.");
+                }
+                finally { settings.AdaptiveCaptureEnabled = true; frame.ApplySettingsChanges(); }
+            });
+
+            await Test("Live timer suspends on pause and refreshes on resume", async () =>
+            {
+                frame.CreateTranslator = _ => new ImmediateTranslator("TIMER");
+                frame.Cache.Clear(); frame.ResetFrameHash();
+                frame.StartLoop();
+                try
+                {
+                    await Settle(frame, 300);
+                    frame.TogglePause(); pausedByTest = true;
+                    bool stopped = !frame.LoopRunning;
+                    int captures = frame.Stats.Captures;
+                    await Task.Delay(1500);
+                    bool unchanged = frame.Stats.Captures == captures;
+                    frame.TogglePause(); pausedByTest = false;
+                    var wait = Stopwatch.StartNew();
+                    while (frame.Stats.Captures == captures && wait.ElapsedMilliseconds < 3000) await Task.Delay(50);
+                    bool resumed = frame.LoopRunning && frame.Stats.Captures > captures;
+                    return (stopped && unchanged && resumed,
+                        $"Timer stopped={stopped}; no captures while paused={unchanged}; resumed={resumed}.");
+                }
+                finally { if (pausedByTest) { frame.TogglePause(); pausedByTest = false; } frame.StopLoop(); }
             });
         }
         catch (Exception ex) { Add("Interaction run completed", false, ex.GetType().Name + ": " + ex.Message); }

@@ -54,7 +54,7 @@ Stop the existing local translator before updating its models. The startup scrip
 
 ## Settings and cloud providers
 
-Settings include provider, local server URL, source/target language, OCR language, and update interval (default 750 ms). DeepL and Google Cloud Translation are implemented; enter your provider's API key in Settings to use them. Keys are encrypted with Windows DPAPI for the current user. DeepL Free keys ending in `:fx` use the free API endpoint automatically.
+Settings include provider, local server URL, source/target language, OCR language, and active update interval (default 750 ms) and adaptive capture (on by default). When pixels stay exactly unchanged, the refresh backs off after three and six identical captures, up to 1,200 ms at the default setting. The configured interval is respected if already slower. Any changed frame or forced refresh returns to the active interval; pause, minimize, hide and the settings dialog suspend scheduled capture. Uncheck adaptive capture for fixed timing. DeepL and Google Cloud Translation are implemented; enter your provider's API key in Settings to use them. Keys are encrypted with Windows DPAPI for the current user. DeepL Free keys ending in `:fx` use the free API endpoint automatically.
 
 Settings: `%APPDATA%\HiveBabble\settings.json`
 
@@ -71,6 +71,12 @@ Diagnostics use synthetic sample windows and write reports into the selected fol
 .\Builds\HiveBabble.exe --verify-providers "$PWD\artifacts\m2"
 .\Builds\HiveBabble.exe --verify-live "$PWD\artifacts\recheck"
 .\Builds\HiveBabble.exe --verify-interactions "$PWD\artifacts\interactions"
+```
+
+For the dependency-free adaptive capture policy tests (Windows or Linux with .NET 8):
+
+```powershell
+dotnet run --project tests/AdaptiveCapture.Tests/AdaptiveCapture.Tests.csproj -c Release
 ```
 
 See [VERIFICATION.md](VERIFICATION.md) for measured results and remaining coverage. Real cloud credentials, borderless games, and mixed-DPI multi-monitor behavior require separate validation.

@@ -36,7 +36,7 @@ Settings → Apps → Installed apps → **Hive-Babble** → Uninstall. This rem
 - **Side panel:** shows the full translation as text, with **Copy translation**.
 - **Translate now:** **Ctrl+Alt+T** re-reads the frame immediately.
 - **Tray icon** (near the clock): Show / hide, Translate now, Lock / unlock, Pause / resume, Settings, Exit.
-- **Settings:** source language (`auto` detects it for you), target language, the text-recognition (OCR) language, and how often the frame refreshes.
+- **Settings:** source language (`auto` detects it for you), target language, the text-recognition (OCR) language, and how often the frame refreshes. Adaptive capture lowers polling when the screen is exactly unchanged. With the default 750 ms setting, the idle interval can reach 1.2 seconds; a new change returns the app to active speed. You can disable adaptive capture in Settings for fixed timing. Pausing or hiding the frame stops scheduled capture.
 
 ## Languages
 

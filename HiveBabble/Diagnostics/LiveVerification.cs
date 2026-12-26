@@ -73,7 +73,7 @@ public static class LiveVerification
         try
         {
             s.Provider = TranslatorProvider.Libre; s.LibreUrl = "http://127.0.0.1:5000"; s.SourceLanguage = "auto"; s.TargetLanguage = "en";
-            s.Mode = DisplayMode.Overlay; s.LoopIntervalMs = 750; s.ProtectedApiKey = null; s.OcrLanguage = "auto"; frame.ResetOcr();
+            s.Mode = DisplayMode.Overlay; s.LoopIntervalMs = 750; s.AdaptiveCaptureEnabled = true; s.ProtectedApiKey = null; s.OcrLanguage = "auto"; frame.ResetOcr();
             frame.Width = 760; frame.Height = 320; frame.Left = 100; frame.Top = 190;
             scene = SampleScene.Start();
             IntPtr sceneHwnd = IntPtr.Zero;
@@ -131,7 +131,7 @@ public static class LiveVerification
             string withoutOverlay = frame.CaptureHashNow();
             foreach (var k in kept) frame.Overlay.Children.Add(k);
             frame.StartLoop();
-            Add("No feedback loop (overlay never captured)", boxes > 0 && withOverlay == withoutOverlay && st.Skipped - skipped == st.Captures - captures && st.Processed == processed && st.Captures - captures >= 3,
+            Add("No feedback loop (overlay never captured)", boxes > 0 && withOverlay == withoutOverlay && st.Skipped - skipped == st.Captures - captures && st.Processed == processed && st.Captures - captures >= 2,
                 $"capture with {boxes} overlay boxes == capture without: {withOverlay == withoutOverlay}; static 3 s: {st.Captures - captures} captures, {st.Skipped - skipped} skipped as unchanged, {st.Processed - processed} re-OCR'd");
             // --- Cache: force a re-read of the same static text; every line must come from the cache.
             int hitsBefore = st.CacheHits; frame.ResetFrameHash(); processed = st.Processed;

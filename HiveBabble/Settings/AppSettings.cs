@@ -18,6 +18,7 @@ public sealed class AppSettings
     public string TargetLanguage { get; set; } = "en";
     public string OcrLanguage { get; set; } = "";
     public int LoopIntervalMs { get; set; } = 750;
+    public bool AdaptiveCaptureEnabled { get; set; } = true;
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public DisplayMode Mode { get; set; } = DisplayMode.Overlay;
     public double? WindowLeft { get; set; }
